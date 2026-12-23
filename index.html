@@ -264,11 +264,25 @@ $("#csv").onclick = exportCsv;
 $("#print").onclick = () => print();
 $("#reset").onclick = () => { if (confirm("Effacer TOUT l'inventaire et les refusés ? Impossible à annuler.")) { items = []; write(s => s.clear()); render(); } };
 
+/* Liste dictée : ajoutée une seule fois sur chaque appareil (un article supprimé ne revient pas). */
+const LOT1 = [["El Nabil Patchouli", 1], ["El Nabil Royal Gold", 2], ["El Nabil Musc Red Rose", 1],
+  ["ADN Blanc", 2], ["ADN Royale", 1], ["ADN Noir", 1], ["ADN Rubis", 2], ["ADN Le Musc", 2], ["ADN Alif", 1], ["ADN Tahiti", 1],
+  ["Al Rehab Red Rose", 1]];
+function addLot() {
+  if (localStorage.getItem("lot1")) return;
+  LOT1.forEach(([name, qty], i) => {
+    const id = "lot1-" + i; if (items.some(x => x.id === id)) return;
+    const it = {id, at: Date.now() - i, name: "Musk " + name, price: "", qty: String(qty), refused: false, motif: ""};
+    items.push(it); save(it);
+  });
+  localStorage.setItem("lot1", "1");
+}
 (async () => {
   try {
     db = await open();
     items = await new Promise((ok, ko) => { const r = db.transaction("items").objectStore("items").getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
     items.sort((a, b) => b.at - a.at);
+    addLot();
   } catch (e) { db = null; }
   render();
 })();

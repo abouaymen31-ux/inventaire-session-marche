@@ -69,6 +69,10 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   input,select{border:0;padding:0}
   .tabs{position:static}.dock{background:#fff;color:#000;border:1px solid #000}.tot.r{color:#000}
 }
+.etat{font-size:12px;margin-top:4px;opacity:.85}
+.appel{background:var(--card);border:2px solid var(--ok);border-radius:14px;padding:14px;margin:8px 0 14px}
+.appel p{margin:0 0 10px}.appel button{width:100%;background:var(--ok);border-color:var(--ok);color:#fff}
+.appel input{margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -78,10 +82,20 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
     <div class="dock">
       <div class="tot"><span>Total objets<b id="q-ok">0</b></span><span>Total des prix<b id="v-ok">0,00 €</b></span></div>
       <div class="tot r">Refusé : <span id="q-no">0</span> objets · <span id="v-no">0,00 €</span></div>
+      <div class="etat" id="etat" role="status">Connexion…</div>
     </div>
     <button role="tab" id="t-ok">Inventaire</button>
     <button role="tab" id="t-no" class="no">Refusé</button>
     <div class="find"><input type="search" id="q" placeholder="🔍 Rechercher" aria-label="Rechercher un article par nom" autocomplete="off" enterkeyhint="search"><button type="button" id="mode"></button></div>
+  </div>
+  <div class="appel" id="acces" hidden>
+    <p><b>Ouvre l'inventaire de l'équipe</b><br>Touche le lien qu'on t'a envoyé, ou colle-le ici.</p>
+    <input id="lien" placeholder="Coller le lien" aria-label="Lien de l'équipe" autocomplete="off">
+    <button type="button" id="entrer">Ouvrir</button>
+  </div>
+  <div class="appel" id="reprise" hidden>
+    <p id="reprise-txt"></p>
+    <button type="button" id="reprendre">Mettre dans l'inventaire commun</button>
   </div>
   <div class="add" id="add">
     <button id="add-photo">📷 Photo</button>
@@ -89,6 +103,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   </div>
   <div id="list"></div>
   <div class="tools">
+    <button id="inviter">🔗 Inviter mon équipe</button>
     <button id="send">📤 Envoyer mon inventaire</button>
     <button id="fromfile">📥 Ouvrir un inventaire reçu</button>
     <button id="backup">💾 Sauvegarder</button>
@@ -96,6 +111,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
     <p id="last"></p>
     <button id="csv">Télécharger pour Excel</button>
     <button id="print">Imprimer / PDF (onglet affiché)</button>
+    <button id="reprendre2" hidden>📲 Ajouter les articles gardés dans ce téléphone</button>
     <button id="reset">Tout effacer</button>
   </div>
 </main>
@@ -120,6 +136,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   </form>
 </dialog>
 
+<script src="firebase.js"></script>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -128,21 +145,54 @@ const cents = s => { const n = parseFloat(String(s).replace(/\s/g, "").replace("
 const int = s => Math.max(0, parseInt(String(s).replace(/\D/g, ""), 10) || 0);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-/* Tout reste sur l'appareil, dans IndexedDB (assez grand pour les photos). */
-let db, items = [], tab = "ok";
-const open = () => new Promise((ok, ko) => {
-  const r = indexedDB.open("qayyim-reception", 1);
-  r.onupgradeneeded = () => r.result.createObjectStore("items", {keyPath: "id"});
-  r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
-});
+/* L'inventaire est commun : il est dans Firestore, et chaque téléphone le suit en direct.
+   Le code de l'équipe est dans le lien (#equipe=…), jamais dans ce fichier, qui est public. */
+const CONFIG = {apiKey: "", projectId: "", appId: ""};
+const CHAMPS = ["at", "name", "price", "qty", "refused", "motif"];
+let base = null, equipe = "", items = [], tab = "ok";
+const photos = new Map();
+const lireCode = s => (/equipe=([A-Za-z0-9_-]{16,})/.exec(s) || [])[1] || "";
+const ref = (col, id) => FB.doc(base, "equipes", equipe, col, id);
+const fiche = it => Object.fromEntries(CHAMPS.map(k => [k, it[k]]));
+
 let warned = false;
-function write(fn) {
-  const fail = () => { if (!warned) { warned = true; alert("Attention : l'enregistrement ne marche pas sur ce navigateur. Exportez avant de fermer."); } };
-  if (!db) return fail();
-  const tx = db.transaction("items", "readwrite"); fn(tx.objectStore("items")); tx.onerror = tx.onabort = fail;
+function rate(e) {
+  console.error(e);
+  if (e && e.code === "not-found") return;            /* article supprimé entre-temps par quelqu'un d'autre */
+  if (!warned) { warned = true; alert("Attention : la dernière modification n'a pas été enregistrée. Vérifie la connexion puis recommence."); }
 }
-const save = it => write(s => s.put(it));
-const remove = it => { items = items.filter(x => x !== it); write(s => s.delete(it.id)); };
+/* on n'envoie que ce qui a changé, pour ne pas écraser ce qu'un autre modifie sur le même article */
+const attente = new Map();
+function noter(it, key) {
+  let a = attente.get(it.id); if (!a) attente.set(it.id, a = {champs: {}});
+  a.champs[key] = it[key]; clearTimeout(a.t); a.t = setTimeout(() => partir(it.id), 350);
+}
+function partir(id) {
+  const a = attente.get(id); if (!a) return;
+  clearTimeout(a.t); attente.delete(id);
+  if (base) FB.updateDoc(ref("articles", id), a.champs).catch(rate);
+}
+const toutPartir = () => [...attente.keys()].forEach(partir);
+addEventListener("pagehide", toutPartir);
+document.addEventListener("visibilitychange", () => { if (document.hidden) toutPartir(); });
+
+/* écritures groupées, par paquets sous les limites de Firestore (500 opérations, 10 Mo) */
+function ecrire(ops) {
+  let lot = null, n = 0, poids = 0; const envois = [];
+  const fin = () => { if (lot) envois.push(lot.commit()); lot = null; n = poids = 0; };
+  for (const [quoi, col, id, data] of ops) {
+    const p = data && data.data ? data.data.length : 300;
+    if (n >= 400 || poids + p > 4e6) fin();
+    lot = lot || FB.writeBatch(base); n++; poids += p;
+    quoi === "set" ? lot.set(ref(col, id), data) : quoi === "maj" ? lot.update(ref(col, id), data) : lot.delete(ref(col, id));
+  }
+  fin();
+  return Promise.all(envois).catch(rate);
+}
+const opsAjout = it => [["set", "articles", it.id, fiche(it)], ...(it.photo ? [["set", "photos", it.id, {data: it.photo}]] : [])];
+const opsRetrait = it => [["del", "articles", it.id], ["del", "photos", it.id]];
+const majChamps = (it, ...keys) => { partir(it.id); ecrire([["maj", "articles", it.id, Object.fromEntries(keys.map(k => [k, it[k]]))]]); };
+const remove = it => { const a = attente.get(it.id); if (a) { clearTimeout(a.t); attente.delete(it.id); } items = items.filter(x => x !== it); ecrire(opsRetrait(it)); };
 
 function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 
@@ -150,14 +200,14 @@ let photoTarget = null;
 function pickPhoto(it) { photoTarget = it; $("#src").returnValue = ""; $("#src").showModal(); }
 /* le clic sur le bouton ouvre directement l'appareil photo ou l'album (geste exigé par le téléphone) */
 for (const b of document.querySelectorAll("#src button[value]")) if (b.value) b.addEventListener("click", () => { const f = $("#" + b.value); f.value = ""; f.click(); });
-function shrink(file) {
+function shrink(file, cote = 900, q = .75) {
   return new Promise((ok, ko) => {
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
-      const k = Math.min(1, 900 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      const k = Math.min(1, cote / Math.max(img.width, img.height)), c = document.createElement("canvas");
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", .75));
+      URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", q));
     };
     img.onerror = () => { URL.revokeObjectURL(url); ko(); };
     img.src = url;
@@ -165,30 +215,35 @@ function shrink(file) {
 }
 $("#cam").onchange = $("#file").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
-  let data; try { data = await shrink(f); } catch (e) { return alert("Photo illisible."); }
+  let data; try { data = await shrink(f); if (data.length > 9e5) data = await shrink(f, 600, .6); } catch (e) { return alert("Photo illisible."); }
+  if (photoTarget && !items.includes(photoTarget)) return alert("Cet article vient d'être supprimé.");
   if (!photoTarget) $("#q").value = "";
   const it = photoTarget || create();
-  it.photo = data; save(it); render();
+  it.photo = data; ecrire([["set", "photos", it.id, {data}]]); render();
 };
-function create() { const it = {id: uid(), at: Date.now(), name: "", price: "", qty: "", refused: false, motif: ""}; items.unshift(it); save(it); return it; }
+function create() { const it = {id: uid(), at: Date.now(), name: "", price: "", qty: "", refused: false, motif: ""}; items.unshift(it); ecrire(opsAjout(it)); return it; }
 
 function card(it) {
   const line = el("div", {className: "line"});
   const paintLine = () => line.textContent = eur(int(it.qty) * cents(it.price));
-  const field = (key, props) => el("input", {...props, value: it[key], oninput(e) { it[key] = e.target.value; save(it); paintLine(); totals(); }});
+  const champs = {};
+  const field = (key, props) => champs[key] = el("input", {...props, value: it[key], oninput(e) { it[key] = e.target.value; noter(it, key); paintLine(); totals(); }, onblur: () => partir(it.id)});
   const photo = el("button", {type: "button", className: "photo", onclick: () => pickPhoto(it)}, it.photo ? el("img", {src: it.photo, alt: "Photo"}) : "📷 Photo");
   paintLine();
-  const box = el("div", {className: "item" + (it.refused ? " ref" : "")},
+  const box = el("div", {className: "item" + (it.refused ? " ref" : ""),
+    /* changement venu d'un autre téléphone : on met à jour sans toucher au champ en cours de saisie */
+    suivre() { for (const k in champs) if (champs[k] !== document.activeElement && champs[k].value !== it[k]) champs[k].value = it[k]; paintLine(); }},
     el("div", {className: "top"}, photo, el("div", {className: "name"}, field("name", {placeholder: "Nom de l'article", ariaLabel: "Nom"}))),
     el("div", {className: "nums"},
       el("label", {}, "Quantité", field("qty", {inputMode: "numeric", placeholder: "0"})),
       el("label", {}, "Prix unité (€)", field("price", {inputMode: "decimal", placeholder: "0,00"})),
       line));
+  box.dataset.id = it.id;
   if (it.refused) box.append(el("div", {className: "why", textContent: it.motif}));
   box.append(el("div", {className: "acts"},
-    it.refused ? el("button", {textContent: "↩ Remettre à l'inventaire", onclick() { it.refused = false; it.motif = ""; save(it); render(); }})
+    it.refused ? el("button", {textContent: "↩ Remettre à l'inventaire", onclick() { it.refused = false; it.motif = ""; majChamps(it, "refused", "motif"); render(); }})
                : el("button", {textContent: "Refuser", className: "no", onclick: () => refuse(it)}),
-    el("button", {textContent: "Supprimer", className: "del", onclick() { if (confirm("Supprimer cet article ?")) { remove(it); render(); } }})));
+    el("button", {textContent: "Supprimer", className: "del", onclick() { if (confirm("Supprimer cet article pour toute l'équipe ?")) { remove(it); render(); } }})));
   return box;
 }
 
@@ -197,16 +252,16 @@ function refuse(it) {
   $("#motif").selectedIndex = 0; $("#nb").value = total; $("#nb-wrap").hidden = total < 2;
   d.returnValue = "";
   d.onclose = () => {
-    if (d.returnValue !== "ok") return;
-    const n = total < 2 ? total : Math.min(total, int($("#nb").value));
-    if (total >= 2 && !n) return;
-    let target = it;
+    if (d.returnValue !== "ok") return render();
+    if (!items.includes(it)) { alert("Cet article vient d'être supprimé."); return render(); }
+    const total = int(it.qty), n = total < 2 ? total : Math.min(total, int($("#nb").value)), motif = $("#motif").value;
+    if (total >= 2 && !n) return render();
     if (n < total) {          /* refus partiel : la ligne est coupée en deux */
-      target = {...it, id: uid(), qty: String(n)};
-      it.qty = String(total - n); save(it);
-      items.splice(items.indexOf(it) + 1, 0, target);
-    }
-    target.refused = true; target.motif = $("#motif").value; save(target); render();
+      const part = {...it, id: uid(), qty: String(n), refused: true, motif};
+      it.qty = String(total - n); items.splice(items.indexOf(it) + 1, 0, part);
+      partir(it.id); ecrire([["maj", "articles", it.id, {qty: it.qty}], ...opsAjout(part)]);
+    } else { it.refused = true; it.motif = motif; majChamps(it, "refused", "motif"); }
+    render();
   };
   d.showModal();
 }
@@ -271,7 +326,7 @@ function render() {
   $("#t-ok").textContent = "Inventaire (" + items.filter(i => !i.refused).length + ")";
   $("#t-no").textContent = "Refusé (" + items.filter(i => i.refused).length + ")";
   $("#t-ok").ariaSelected = tab === "ok"; $("#t-no").ariaSelected = tab === "no";
-  $("#add").hidden = tab !== "ok";
+  $("#add").hidden = tab !== "ok" || !base;
   $("#list").replaceChildren(...(list.length ? cards(list) : [el("p", {className: "empty", textContent: words.length ? "Aucun article ne correspond." : tab === "ok" ? "Aucun article. Prenez une photo ou ajoutez un article." : "Rien de refusé."})]));
   totals();
 }
@@ -309,14 +364,20 @@ async function backup() {
   try {
     const old = await lastCopy();
     if (old && !confirm(`Remplacer la sauvegarde du ${when(old.date)} par l'inventaire actuel ?`)) return;
-    await vault("readwrite", s => s.put({date: Date.now(), items}, "derniere"));
+    await vault("readwrite", s => s.put({date: Date.now(), items: items.map(i => ({...i}))}, "derniere"));
   } catch (e) { return alert("La sauvegarde n'a pas marché."); }
   await showLast(); alert("✅ Sauvegardé.");
 }
+/* un article venu d'un fichier ou d'un ancien téléphone, remis au format attendu par la base */
+const propre = i => ({id: String(i.id).replace(/[^\w-]/g, "_").slice(0, 60), at: Number(i.at) || Date.now(), name: String(i.name || "").slice(0, 300), price: String(i.price ?? "").slice(0, 30), qty: String(i.qty ?? "").slice(0, 30),
+  refused: !!i.refused, motif: String(i.motif || "").slice(0, 100), ...(typeof i.photo === "string" && /^data:image\/[\w+.-]+;base64,/.test(i.photo) && i.photo.length < 1e6 ? {photo: i.photo} : {})});
 function replaceWith(data) {
-  if (!confirm(`Remplacer l'inventaire actuel (${items.length} articles) par la sauvegarde du ${when(data.date)} (${data.items.length} articles) ?`)) return;
-  items = data.items.sort((a, b) => b.at - a.at);
-  write(s => { s.clear(); for (const i of items) s.put(i); });
+  if (!base) return;
+  if (!confirm(`Remplacer, pour toute l'équipe, l'inventaire actuel (${items.length} articles) par la sauvegarde du ${when(data.date)} (${data.items.length} articles) ?`)) return;
+  const neufs = data.items.map(propre), garde = new Set(neufs.map(i => i.id)), avecPhoto = new Set(neufs.filter(i => i.photo).map(i => i.id));
+  attente.forEach(a => clearTimeout(a.t)); attente.clear();
+  ecrire([...items.filter(i => !garde.has(i.id)).flatMap(opsRetrait), ...items.filter(i => garde.has(i.id) && i.photo && !avecPhoto.has(i.id)).map(i => ["del", "photos", i.id]), ...neufs.flatMap(opsAjout)]);
+  items = neufs.sort((a, b) => b.at - a.at);
   $("#q").value = ""; render(); scrollTo(0, 0);
 }
 async function goBack() {
@@ -364,29 +425,105 @@ $("#add-photo").onclick = () => pickPhoto(null);
 $("#add-empty").onclick = () => { $("#q").value = ""; create(); render(); scrollTo(0, 0); };
 $("#csv").onclick = exportCsv;
 $("#print").onclick = () => print();
-$("#reset").onclick = () => { if (confirm("Effacer TOUT l'inventaire et les refusés ? Impossible à annuler.")) { items = []; write(s => s.clear()); render(); } };
+$("#reset").onclick = () => { if (confirm("Effacer TOUT l'inventaire et les refusés, pour TOUTE l'équipe ? Impossible à annuler.")) { const tous = items; items = []; ecrire(tous.flatMap(opsRetrait)); render(); } };
 
-/* Liste dictée : ajoutée une seule fois sur chaque appareil (un article supprimé ne revient pas). */
-const LOT1 = [["El Nabil Patchouli", 1], ["El Nabil Royal Gold", 2], ["El Nabil Musc Red Rose", 1],
-  ["ADN Blanc", 2], ["ADN Royale", 1], ["ADN Noir", 1], ["ADN Rubis", 2], ["ADN Le Musc", 2], ["ADN Alif", 1], ["ADN Tahiti", 1],
-  ["Al Rehab Red Rose", 1]];
-function addLot() {
-  if (localStorage.getItem("lot1")) return;
-  LOT1.forEach(([name, qty], i) => {
-    const id = "lot1-" + i; if (items.some(x => x.id === id)) return;
-    const it = {id, at: Date.now() - i, name: "Musk " + name, price: "", qty: String(qty), refused: false, motif: ""};
-    items.push(it); save(it);
-  });
-  localStorage.setItem("lot1", "1");
+/* articles saisis avant l'inventaire commun, restés dans ce téléphone : on les lit sans jamais les effacer */
+const anciens = () => new Promise(ok => {
+  const r = indexedDB.open("qayyim-reception", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("items", {keyPath: "id"});
+  r.onerror = () => ok([]);
+  r.onsuccess = () => {
+    const d = r.result;
+    try { const g = d.transaction("items").objectStore("items").getAll(); g.onsuccess = () => { ok(g.result); d.close(); }; g.onerror = () => { ok([]); d.close(); }; }
+    catch (e) { ok([]); d.close(); }
+  };
+});
+let locaux = [], enLigne = false;
+const dejaRepris = () => { try { return !!localStorage.getItem("repris"); } catch (e) { return false; } };
+function proposer() {
+  const possible = enLigne && locaux.length > 0 && !dejaRepris();
+  $("#reprise").hidden = !(possible && !items.length); $("#reprendre2").hidden = !(possible && items.length);
+  $("#reprise-txt").textContent = `L'inventaire commun est vide. Ce téléphone contient ${locaux.length} articles : les mettre en commun ?`;
 }
-(async () => {
-  try {
-    db = await open();
-    items = await new Promise((ok, ko) => { const r = db.transaction("items").objectStore("items").getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
-    items.sort((a, b) => b.at - a.at);
-    addLot();
-  } catch (e) { db = null; }
+async function reprendre() {
+  const la = new Set(items.map(i => i.id)), neufs = locaux.map(propre).filter(i => !la.has(i.id));
+  if (items.length && !confirm(`Ajouter ${neufs.length} articles de ce téléphone à l'inventaire de toute l'équipe ?`)) return;
+  items = [...items, ...neufs].sort((a, b) => b.at - a.at); render();
+  $("#reprise").hidden = $("#reprendre2").hidden = true;
+  warned = false; await ecrire(neufs.flatMap(opsAjout));
+  if (!warned) { try { localStorage.setItem("repris", "1"); } catch (e) {} }
+  proposer();
+}
+$("#reprendre").onclick = $("#reprendre2").onclick = reprendre;
+
+/* on redessine quand personne n'écrit dans la liste ; sinon ce sera fait à la fin de la saisie */
+let plusTard;
+function redessiner() {
+  clearTimeout(plusTard);
+  plusTard = setTimeout(() => { if (!$("#list").contains(document.activeElement) && !$("dialog[open]")) { const y = scrollY; render(); scrollTo(0, y); } }, 150);
+}
+const carte = id => $("#list").querySelector(`[data-id="${CSS.escape(id)}"]`);
+function suivreArticles(snap) {
+  let refaire = false;
+  for (const c of snap.docChanges()) {
+    const id = c.doc.id, it = items.find(x => x.id === id);
+    if (c.type === "removed") {
+      if (it) { items = items.filter(x => x !== it); const b = carte(id); if (b) b.remove(); refaire = true; }
+      const a = attente.get(id); if (a) { clearTimeout(a.t); attente.delete(id); }
+      continue;
+    }
+    const d = c.doc.data(), a = attente.get(id);
+    if (!it) { items.push({id, ...d, ...(photos.has(id) ? {photo: photos.get(id)} : {})}); refaire = true; continue; }
+    for (const k of CHAMPS) if (!(a && k in a.champs) && it[k] !== d[k]) { it[k] = d[k]; if (k === "name" || k === "refused" || k === "motif") refaire = true; }
+    const b = carte(id); if (b) b.suivre();
+  }
+  if (refaire) redessiner();
+  totals();
+  enLigne = !snap.metadata.fromCache;
+  $("#etat").textContent = !enLigne ? "🟠 Hors connexion : tes saisies partiront dès le retour du réseau" : snap.metadata.hasPendingWrites ? "🟡 Envoi en cours…" : "🟢 En direct avec l'équipe";
+  proposer();
+}
+function suivrePhotos(snap) {
+  for (const c of snap.docChanges()) {
+    const id = c.doc.id, it = items.find(x => x.id === id), data = c.type === "removed" ? null : c.doc.data().data;
+    data ? photos.set(id, data) : photos.delete(id);
+    if (!it || (it.photo || null) === data) continue;
+    if (data) it.photo = data; else delete it.photo;
+    const b = carte(id); if (b) b.querySelector(".photo").replaceChildren(data ? el("img", {src: data, alt: "Photo"}) : "📷 Photo");
+  }
+}
+const lienEquipe = () => location.origin + location.pathname + "#equipe=" + equipe;
+$("#inviter").onclick = () => {
+  const url = lienEquipe();
+  if (navigator.share) navigator.share({title: "Inventaire session marché", url}).catch(() => {});
+  else navigator.clipboard.writeText(url).then(() => alert("Lien copié."), () => prompt("Copie ce lien :", url));
+};
+function ouvrir(code) {
+  equipe = code;
+  try { localStorage.setItem("equipe", code); } catch (e) {}
+  history.replaceState(null, "", "#equipe=" + code);
+  $("#acces").hidden = true; $("#add").hidden = $(".tools").hidden = false;
+  const app = FB.initializeApp(CONFIG);
+  base = FB.initializeFirestore(app, {localCache: FB.persistentLocalCache({cacheSizeBytes: FB.CACHE_SIZE_UNLIMITED, tabManager: FB.persistentMultipleTabManager()})});
+  const refuse = e => { console.error(e); $("#etat").textContent = "🔴 Inventaire inaccessible : vérifie le lien de l'équipe"; $("#acces").hidden = false; };
+  FB.onSnapshot(FB.collection(base, "equipes", equipe, "articles"), {includeMetadataChanges: true}, suivreArticles, refuse);
+  FB.onSnapshot(FB.collection(base, "equipes", equipe, "photos"), suivrePhotos, refuse);
   render();
+}
+$("#entrer").onclick = () => {
+  const code = lireCode($("#lien").value); if (!code) return alert("Ce n'est pas le lien de l'équipe.");
+  try { localStorage.setItem("equipe", code); } catch (e) {}
+  location.hash = "equipe=" + code; location.reload();
+};
+addEventListener("hashchange", () => { const c = lireCode(location.hash); if (c && c !== equipe) location.reload(); });
+(async () => {
+  let code = lireCode(location.hash);
+  if (!code) try { code = localStorage.getItem("equipe") || ""; } catch (e) {}
+  if (!window.FB) { $("#etat").textContent = "🔴 Application mal chargée : ferme-la et rouvre-la"; code = ""; }
+  try { locaux = await anciens(); } catch (e) {}
+  if (code) return ouvrir(code);
+  $("#acces").hidden = false; $("#add").hidden = $(".tools").hidden = true;
+  if (window.FB) $("#etat").textContent = "Pas encore connecté à l'équipe";
 })();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>

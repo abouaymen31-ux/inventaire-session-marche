@@ -12,18 +12,18 @@
 <style>
 :root{--bg:#f7f5ef;--card:#fff;--ink:#171717;--muted:#6b665c;--line:#ddd6c6;--ok:#2f5d50;--no:#a33a2a;color-scheme:light}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:150px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:30px}
 .w{max-width:720px;margin:0 auto;padding:0 14px}
 h1{font-size:24px;margin:16px 0 10px}
 button,input,select{font:inherit;color:inherit}
 button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;font-weight:600;cursor:pointer}
-.tabs{position:sticky;top:0;z-index:2;background:var(--bg);padding:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tabs{position:sticky;top:0;z-index:2;background:var(--bg);padding:calc(8px + env(safe-area-inset-top,0px)) 0 8px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .tabs button[aria-selected=true]{background:var(--ok);border-color:var(--ok);color:#fff}
 .tabs button.no[aria-selected=true]{background:var(--no);border-color:var(--no)}
 .tabs input{grid-column:1/-1}
 main.w{padding-right:36px}
-.item{scroll-margin-top:125px}
-.abc{position:fixed;right:max(2px,calc(50% - 360px));top:130px;bottom:calc(100px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
+.item{scroll-margin-top:calc(236px + env(safe-area-inset-top,0px))}
+.abc{position:fixed;right:max(2px,calc(50% - 360px));top:calc(232px + env(safe-area-inset-top,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
 .abc span{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--ok);cursor:pointer}
 .abc span.off{color:#b9b3a6}
 .add{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px}
@@ -44,10 +44,12 @@ label{font-size:12px;color:var(--muted);display:block}
 .why{font-size:13px;font-weight:700;color:var(--no);margin-top:8px}
 .empty{text-align:center;color:var(--muted);padding:30px 0}
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
-.dock{position:fixed;left:0;right:0;bottom:0;background:#111;color:#fff;padding:10px 0 calc(10px + env(safe-area-inset-bottom,0px));z-index:3}
-.tot{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums}
-.tot b{font-size:22px}
-.tot.r{color:#f0a595;font-size:14px;margin-top:2px}
+.dock{grid-column:1/-1;background:#111;color:#fff;border-radius:12px;padding:8px 14px}
+.tot{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums;font-size:13px}
+.tot span>b{display:block;font-size:24px;line-height:1.2}
+.tot>span:last-child{text-align:right}
+.tot.r{display:block;color:#f0a595;margin-top:2px}
+.tot.r span{text-align:left}
 dialog{border:0;border-radius:16px;padding:18px;width:min(340px,92vw)}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 dialog h2{margin:0 0 10px;font-size:19px}
@@ -55,13 +57,13 @@ dialog .row{display:grid;gap:8px;margin-top:14px;grid-template-columns:1fr 1fr}
 dialog .choix{display:grid;gap:8px}dialog .choix button{padding:14px}
 dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 @media print{
-  .tabs,.add,.tools,.acts,.abc,dialog{display:none!important}
+  .tabs>button,.tabs>input,.add,.tools,.acts,.abc,dialog{display:none!important}
   main.w{padding-right:14px}
   body{background:#fff;padding:0;font-size:12px}
   .item{break-inside:avoid;padding:6px}
   .photo{width:56px;height:56px}
   input,select{border:0;padding:0}
-  .dock{position:static;background:#fff;color:#000}.tot.r{color:#000}
+  .tabs{position:static}.dock{background:#fff;color:#000;border:1px solid #000}.tot.r{color:#000}
 }
 </style>
 </head>
@@ -69,6 +71,10 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 <main class="w">
   <h1>Inventaire session marché</h1>
   <div class="tabs" role="tablist">
+    <div class="dock">
+      <div class="tot"><span>Total objets<b id="q-ok">0</b></span><span>Total des prix<b id="v-ok">0,00 €</b></span></div>
+      <div class="tot r">Refusé : <span id="q-no">0</span> objets · <span id="v-no">0,00 €</span></div>
+    </div>
     <button role="tab" id="t-ok">Inventaire</button>
     <button role="tab" id="t-no" class="no">Refusé</button>
     <input type="search" id="q" placeholder="🔍 Rechercher un article" aria-label="Rechercher un article" autocomplete="off" enterkeyhint="search">
@@ -85,10 +91,6 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   </div>
 </main>
 <nav class="abc" id="abc" aria-label="Aller à la lettre"></nav>
-<div class="dock"><div class="w">
-  <div class="tot"><span>Inventaire : <b id="q-ok">0</b> pièces</span><b id="v-ok">0,00 €</b></div>
-  <div class="tot r"><span>Refusé : <span id="q-no">0</span> pièces</span><span id="v-no">0,00 €</span></div>
-</div></div>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
 <input type="file" id="file" accept="image/*" hidden>
 

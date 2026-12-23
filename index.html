@@ -88,6 +88,8 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   </div>
   <div id="list"></div>
   <div class="tools">
+    <button id="backup">💾 Sauvegarder</button>
+    <button id="restore">♻️ Restaurer une sauvegarde</button>
     <button id="csv">Télécharger pour Excel</button>
     <button id="print">Imprimer / PDF (onglet affiché)</button>
     <button id="reset">Tout effacer</button>
@@ -96,6 +98,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 <nav class="abc" id="abc" aria-label="Aller à la lettre"></nav>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
 <input type="file" id="file" accept="image/*" hidden>
+<input type="file" id="bak" accept=".json,application/json" hidden>
 
 <dialog id="src">
   <form method="dialog">
@@ -282,6 +285,32 @@ function exportCsv() {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+/* sauvegarde complète (photos comprises) dans un fichier, pour pouvoir revenir en arrière */
+function backup() {
+  const d = new Date(), z = n => String(n).padStart(2, "0");
+  const name = `sauvegarde-inventaire-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}h${z(d.getMinutes())}.json`;
+  const file = new File([JSON.stringify({app: "inventaire-marche", date: d.toISOString(), items})], name, {type: "application/json"});
+  const download = () => { const a = el("a", {href: URL.createObjectURL(file), download: name}); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+  /* sur téléphone : feuille de partage (Fichiers, e-mail…) */
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({files: [file]}))
+    navigator.share({files: [file]}).catch(e => { if (e.name !== "AbortError") download(); });
+  else download();
+}
+async function restore() {
+  const f = $("#bak").files[0]; if (!f) return;
+  let data;
+  try {
+    data = JSON.parse(await f.text());
+    if (data.app !== "inventaire-marche" || !Array.isArray(data.items) || !data.items.every(i => i && typeof i.id === "string" && typeof i.name === "string")) throw 0;
+  } catch (e) { return alert("Ce fichier n'est pas une sauvegarde de l'inventaire."); }
+  if (!confirm(`Remplacer l'inventaire actuel (${items.length} articles) par la sauvegarde du ${new Date(data.date).toLocaleString("fr-FR")} (${data.items.length} articles) ?`)) return;
+  items = data.items.sort((a, b) => b.at - a.at);
+  write(s => { s.clear(); for (const i of items) s.put(i); });
+  $("#q").value = ""; render(); scrollTo(0, 0);
+}
+$("#backup").onclick = backup;
+$("#restore").onclick = () => { $("#bak").value = ""; $("#bak").click(); };
+$("#bak").onchange = restore;
 $("#t-ok").onclick = () => { tab = "ok"; render(); };
 $("#t-no").onclick = () => { tab = "no"; render(); };
 $("#mode").onclick = () => { byCategory = !byCategory; try { localStorage.setItem("classement", byCategory ? "cat" : "az"); } catch (e) {} render(); scrollTo(0, 0); };

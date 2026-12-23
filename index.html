@@ -147,7 +147,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 
 /* L'inventaire est commun : il est dans Firestore, et chaque téléphone le suit en direct.
    Le code de l'équipe est dans le lien (#equipe=…), jamais dans ce fichier, qui est public. */
-const CONFIG = {apiKey: "", projectId: "", appId: ""};
+const CONFIG = {apiKey: "AIzaSyDs6lRttrcpJdvKDwmn5mgX_Ayh2nt3tAk", projectId: "inventaire-marche", appId: "1:1047991873934:web:5e82ad7c1f9b178c3274df"};
 const CHAMPS = ["at", "name", "price", "qty", "refused", "motif"];
 let base = null, equipe = "", items = [], tab = "ok";
 const photos = new Map();
@@ -524,6 +524,7 @@ addEventListener("hashchange", () => { const c = lireCode(location.hash); if (c 
   if (code) return ouvrir(code);
   $("#acces").hidden = false; $("#add").hidden = $(".tools").hidden = true;
   if (window.FB) $("#etat").textContent = "Pas encore connecté à l'équipe";
+  if (locaux.length) $("#acces p").append(el("br", {}), `Tes ${locaux.length} articles sont toujours dans ce téléphone, tu pourras les mettre en commun.`);
 })();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>

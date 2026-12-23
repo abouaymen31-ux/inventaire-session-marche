@@ -46,6 +46,7 @@ label{font-size:12px;color:var(--muted);display:block}
 .acts .del{border:0;background:none;color:var(--muted);font-weight:400}
 .why{font-size:13px;font-weight:700;color:var(--no);margin-top:8px}
 .empty{text-align:center;color:var(--muted);padding:30px 0}
+#last{width:100%;margin:0;font-size:14px;color:var(--muted)}
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
 .dock{grid-column:1/-1;background:#111;color:#fff;border-radius:12px;padding:8px 14px}
 .tot{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums;font-size:13px}
@@ -89,10 +90,12 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   <div id="list"></div>
   <div class="tools">
     <button id="backup">💾 Sauvegarder</button>
-    <button id="restore">♻️ Restaurer une sauvegarde</button>
+    <button id="restore">♻️ Revenir à ma sauvegarde</button>
+    <p id="last"></p>
     <button id="csv">Télécharger pour Excel</button>
     <button id="print">Imprimer / PDF (onglet affiché)</button>
     <button id="reset">Tout effacer</button>
+    <button id="fromfile">Ouvrir un fichier de sauvegarde</button>
   </div>
 </main>
 <nav class="abc" id="abc" aria-label="Aller à la lettre"></nav>
@@ -285,16 +288,40 @@ function exportCsv() {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-/* sauvegarde complète (photos comprises) dans un fichier, pour pouvoir revenir en arrière */
-function backup() {
-  const d = new Date(), z = n => String(n).padStart(2, "0");
-  const name = `sauvegarde-inventaire-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}h${z(d.getMinutes())}.json`;
-  const file = new File([JSON.stringify({app: "inventaire-marche", date: d.toISOString(), items})], name, {type: "application/json"});
-  const download = () => { const a = el("a", {href: URL.createObjectURL(file), download: name}); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
-  /* sur téléphone : feuille de partage (Fichiers, e-mail…) */
-  if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({files: [file]}))
-    navigator.share({files: [file]}).catch(e => { if (e.name !== "AbortError") download(); });
-  else download();
+/* copie de sécurité gardée dans l'appli, à part de l'inventaire (« Tout effacer » ne la touche pas) */
+const vault = (mode, fn) => new Promise((ok, ko) => {
+  const o = indexedDB.open("qayyim-reception-sauvegarde", 1);
+  o.onupgradeneeded = () => o.result.createObjectStore("copies");
+  o.onerror = () => ko(o.error);
+  o.onsuccess = () => {
+    const tx = o.result.transaction("copies", mode), r = fn(tx.objectStore("copies"));
+    tx.oncomplete = () => { o.result.close(); ok(r.result); }; tx.onerror = tx.onabort = () => { o.result.close(); ko(tx.error); };
+  };
+});
+const lastCopy = () => vault("readonly", s => s.get("derniere"));
+const when = d => new Date(d).toLocaleString("fr-FR", {dateStyle: "short", timeStyle: "short"});
+async function showLast() {
+  let c; try { c = await lastCopy(); } catch (e) {}
+  $("#last").textContent = c ? `Dernière sauvegarde : ${when(c.date)} (${c.items.length} articles)` : "Aucune sauvegarde pour le moment.";
+}
+async function backup() {
+  try {
+    const old = await lastCopy();
+    if (old && !confirm(`Remplacer la sauvegarde du ${when(old.date)} par l'inventaire actuel ?`)) return;
+    await vault("readwrite", s => s.put({date: Date.now(), items}, "derniere"));
+  } catch (e) { return alert("La sauvegarde n'a pas marché."); }
+  await showLast(); alert("✅ Sauvegardé.");
+}
+function replaceWith(data) {
+  if (!confirm(`Remplacer l'inventaire actuel (${items.length} articles) par la sauvegarde du ${when(data.date)} (${data.items.length} articles) ?`)) return;
+  items = data.items.sort((a, b) => b.at - a.at);
+  write(s => { s.clear(); for (const i of items) s.put(i); });
+  $("#q").value = ""; render(); scrollTo(0, 0);
+}
+async function goBack() {
+  let c; try { c = await lastCopy(); } catch (e) {}
+  if (!c) return alert("Aucune sauvegarde pour le moment.");
+  replaceWith(c);
 }
 async function restore() {
   const f = $("#bak").files[0]; if (!f) return;
@@ -303,13 +330,12 @@ async function restore() {
     data = JSON.parse(await f.text());
     if (data.app !== "inventaire-marche" || !Array.isArray(data.items) || !data.items.every(i => i && typeof i.id === "string" && typeof i.name === "string")) throw 0;
   } catch (e) { return alert("Ce fichier n'est pas une sauvegarde de l'inventaire."); }
-  if (!confirm(`Remplacer l'inventaire actuel (${items.length} articles) par la sauvegarde du ${new Date(data.date).toLocaleString("fr-FR")} (${data.items.length} articles) ?`)) return;
-  items = data.items.sort((a, b) => b.at - a.at);
-  write(s => { s.clear(); for (const i of items) s.put(i); });
-  $("#q").value = ""; render(); scrollTo(0, 0);
+  replaceWith(data);
 }
 $("#backup").onclick = backup;
-$("#restore").onclick = () => { $("#bak").value = ""; $("#bak").click(); };
+$("#restore").onclick = goBack;
+$("#fromfile").onclick = () => { $("#bak").value = ""; $("#bak").click(); };
+showLast();
 $("#bak").onchange = restore;
 $("#t-ok").onclick = () => { tab = "ok"; render(); };
 $("#t-no").onclick = () => { tab = "no"; render(); };

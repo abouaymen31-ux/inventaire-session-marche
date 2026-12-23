@@ -20,7 +20,10 @@ button{border:1px solid var(--line);background:var(--card);border-radius:10px;pa
 .tabs{position:sticky;top:0;z-index:2;background:var(--bg);padding:calc(8px + env(safe-area-inset-top,0px)) 0 8px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .tabs button[aria-selected=true]{background:var(--ok);border-color:var(--ok);color:#fff}
 .tabs button.no[aria-selected=true]{background:var(--no);border-color:var(--no)}
-.tabs input{grid-column:1/-1}
+.find{grid-column:1/-1;display:flex;gap:8px}
+.find input{flex:1}.find button{flex:none;font-size:14px;white-space:nowrap}
+.cat{margin:16px 0 8px;font-size:17px;display:flex;justify-content:space-between;gap:10px;scroll-margin-top:calc(236px + env(safe-area-inset-top,0px))}
+.cat span{font-weight:400;font-size:14px;color:var(--muted)}
 main.w{padding-right:36px}
 .item{scroll-margin-top:calc(236px + env(safe-area-inset-top,0px))}
 .abc{position:fixed;right:max(2px,calc(50% - 360px));top:calc(232px + env(safe-area-inset-top,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
@@ -57,7 +60,7 @@ dialog .row{display:grid;gap:8px;margin-top:14px;grid-template-columns:1fr 1fr}
 dialog .choix{display:grid;gap:8px}dialog .choix button{padding:14px}
 dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 @media print{
-  .tabs>button,.tabs>input,.add,.tools,.acts,.abc,dialog{display:none!important}
+  .tabs>button,.find,.add,.tools,.acts,.abc,dialog{display:none!important}
   main.w{padding-right:14px}
   body{background:#fff;padding:0;font-size:12px}
   .item{break-inside:avoid;padding:6px}
@@ -77,7 +80,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
     </div>
     <button role="tab" id="t-ok">Inventaire</button>
     <button role="tab" id="t-no" class="no">Refusé</button>
-    <input type="search" id="q" placeholder="🔍 Rechercher un article" aria-label="Rechercher un article" autocomplete="off" enterkeyhint="search">
+    <div class="find"><input type="search" id="q" placeholder="🔍 Rechercher" aria-label="Rechercher un article par nom" autocomplete="off" enterkeyhint="search"><button type="button" id="mode"></button></div>
   </div>
   <div class="add" id="add">
     <button id="add-photo">📷 Photo</button>
@@ -208,6 +211,38 @@ const byName = (a, b) => (!norm(a.name) !== !norm(b.name)) ? (norm(a.name) ? 1 :
 const letter = it => { const c = norm(it.name).charAt(0).toUpperCase(); return !c ? "" : c >= "A" && c <= "Z" ? c : "#"; };
 const ABC = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 let shown = [];
+/* catégorie devinée d'après les mots du nom ; la première règle qui correspond gagne */
+const CATS = [
+  ["Désodorisants", "desodorisant|deodorisant|ambiance|diffuseur|air freshener"],
+  ["Encens", "encens|bakhour|bakhoor|bukhoor|charbon|encensoir"],
+  ["Musc", "musc|musk"],
+  ["Huiles", "huile|nigelle"],
+  ["Parfums", "parfum|eau de|oud|attar|vaporisateur|spray"],
+  ["Livres", "livre|coran|quran|mushaf|tafsir|juz|hadith|invocation|citadelle"],
+  ["Prière", "tapis|chapelet|tasbih|sebha|misbaha|boussole"],
+  ["Vêtements", "qamis|kamis|abaya|hijab|khimar|jilbab|voile|chechia|bonnet|chaussette|sarouel"],
+  ["Hygiène et soins", "siwak|miswak|savon|shampoing|shampooing|dentifrice|creme|baume|khol|henne"],
+  ["Alimentation", "miel|datte|zamzam|the|tisane|cafe|bonbon|chocolat|graine"],
+  ["Jeux", "jeu|jeux|jouet|puzzle"]
+].map(([n, w]) => [n, new RegExp("(^|[^a-z0-9])(" + w + ")s?(?![a-z0-9])")]);
+const category = it => !norm(it.name) ? "À nommer" : (CATS.find(c => c[1].test(norm(it.name))) || ["Autres"])[0];
+const RANK = ["À nommer", ...CATS.map(c => c[0]).sort((a, b) => a.localeCompare(b, "fr")), "Autres"];
+const byCat = (a, b) => RANK.indexOf(category(a)) - RANK.indexOf(category(b)) || byName(a, b);
+let byCategory = false;
+try { byCategory = localStorage.getItem("classement") === "cat"; } catch (e) {}
+function cards(list) {
+  if (!byCategory) return list.map(card);
+  const out = [];
+  list.forEach((it, i) => {
+    const c = category(it);
+    if (!i || category(list[i - 1]) !== c) {
+      const same = list.filter(x => category(x) === c), n = same.reduce((s, x) => s + int(x.qty), 0), v = same.reduce((s, x) => s + int(x.qty) * cents(x.price), 0);
+      out.push(el("h2", {className: "cat", textContent: c}, el("span", {textContent: n + " obj. · " + eur(v)})));
+    }
+    out.push(card(it));
+  });
+  return out;
+}
 function goTo(l) {
   const i = l === "#" ? shown.findIndex(x => letter(x) === "#") : shown.findIndex(x => letter(x) >= "A" && letter(x) <= "Z" && letter(x) >= l);
   if (i >= 0) $("#list").children[i].scrollIntoView({block: "start"});
@@ -221,26 +256,27 @@ function totals() {
 }
 function render() {
   const words = norm($("#q").value).split(/\s+/).filter(Boolean);
-  const list = shown = items.filter(i => i.refused === (tab === "no") && words.every(w => norm(i.name).includes(w))).sort(byName);
+  const list = shown = items.filter(i => i.refused === (tab === "no") && words.every(w => norm(i.name).includes(w))).sort(byCategory ? byCat : byName);
+  $("#mode").textContent = byCategory ? "🔤 A-Z" : "🗂️ Catégories";
   const have = new Set(list.map(letter));
   for (const s of $("#abc").children) s.classList.toggle("off", !have.has(s.textContent));
-  $("#abc").hidden = !list.length;
+  $("#abc").hidden = !list.length || byCategory;
   $("#t-ok").textContent = "Inventaire (" + items.filter(i => !i.refused).length + ")";
   $("#t-no").textContent = "Refusé (" + items.filter(i => i.refused).length + ")";
   $("#t-ok").ariaSelected = tab === "ok"; $("#t-no").ariaSelected = tab === "no";
   $("#add").hidden = tab !== "ok";
-  $("#list").replaceChildren(...(list.length ? list.map(card) : [el("p", {className: "empty", textContent: words.length ? "Aucun article ne correspond." : tab === "ok" ? "Aucun article. Prenez une photo ou ajoutez un article." : "Rien de refusé."})]));
+  $("#list").replaceChildren(...(list.length ? cards(list) : [el("p", {className: "empty", textContent: words.length ? "Aucun article ne correspond." : tab === "ok" ? "Aucun article. Prenez une photo ou ajoutez un article." : "Rien de refusé."})]));
   totals();
 }
 
 function exportCsv() {
   const cell = v => { v = String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const num = c => (c / 100).toFixed(2).replace(".", ",");
-  const lines = [["Statut", "Motif", "Article", "Quantité", "Prix unité (€)", "Total (€)"]];
+  const lines = [["Statut", "Motif", "Catégorie", "Article", "Quantité", "Prix unité (€)", "Total (€)"]];
   for (const ref of [false, true]) {
-    const l = items.filter(i => i.refused === ref).sort(byName);
-    for (const i of l) lines.push([ref ? "Refusé" : "Accepté", i.motif, i.name, int(i.qty), num(cents(i.price)), num(int(i.qty) * cents(i.price))]);
-    lines.push([ref ? "TOTAL REFUSÉ" : "TOTAL ACCEPTÉ", "", "", l.reduce((s, i) => s + int(i.qty), 0), "", num(l.reduce((s, i) => s + int(i.qty) * cents(i.price), 0))]);
+    const l = items.filter(i => i.refused === ref).sort(byCategory ? byCat : byName);
+    for (const i of l) lines.push([ref ? "Refusé" : "Accepté", i.motif, category(i), i.name, int(i.qty), num(cents(i.price)), num(int(i.qty) * cents(i.price))]);
+    lines.push([ref ? "TOTAL REFUSÉ" : "TOTAL ACCEPTÉ", "", "", "", l.reduce((s, i) => s + int(i.qty), 0), "", num(l.reduce((s, i) => s + int(i.qty) * cents(i.price), 0))]);
   }
   const a = el("a", {href: URL.createObjectURL(new Blob(["﻿" + lines.map(l => l.map(cell).join(";")).join("\r\n")], {type: "text/csv;charset=utf-8"})), download: "inventaire-session-marche-" + new Date().toISOString().slice(0, 10) + ".csv"});
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -248,6 +284,7 @@ function exportCsv() {
 
 $("#t-ok").onclick = () => { tab = "ok"; render(); };
 $("#t-no").onclick = () => { tab = "no"; render(); };
+$("#mode").onclick = () => { byCategory = !byCategory; try { localStorage.setItem("classement", byCategory ? "cat" : "az"); } catch (e) {} render(); scrollTo(0, 0); };
 $("#q").oninput = () => { render(); scrollTo(0, 0); };
 $("#abc").append(...ABC.map(l => el("span", {textContent: l})));
 /* toucher une lettre, ou glisser le doigt le long de la règle */

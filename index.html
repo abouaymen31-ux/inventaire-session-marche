@@ -89,19 +89,20 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   </div>
   <div id="list"></div>
   <div class="tools">
+    <button id="send">📤 Envoyer mon inventaire</button>
+    <button id="fromfile">📥 Ouvrir un inventaire reçu</button>
     <button id="backup">💾 Sauvegarder</button>
     <button id="restore">♻️ Revenir à ma sauvegarde</button>
     <p id="last"></p>
     <button id="csv">Télécharger pour Excel</button>
     <button id="print">Imprimer / PDF (onglet affiché)</button>
     <button id="reset">Tout effacer</button>
-    <button id="fromfile">Ouvrir un fichier de sauvegarde</button>
   </div>
 </main>
 <nav class="abc" id="abc" aria-label="Aller à la lettre"></nav>
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
 <input type="file" id="file" accept="image/*" hidden>
-<input type="file" id="bak" accept=".json,application/json" hidden>
+<input type="file" id="bak" accept=".txt,.json,text/plain,application/json" hidden>
 
 <dialog id="src">
   <form method="dialog">
@@ -329,11 +330,20 @@ async function restore() {
   try {
     data = JSON.parse(await f.text());
     if (data.app !== "inventaire-marche" || !Array.isArray(data.items) || !data.items.every(i => i && typeof i.id === "string" && typeof i.name === "string")) throw 0;
-  } catch (e) { return alert("Ce fichier n'est pas une sauvegarde de l'inventaire."); }
+  } catch (e) { return alert("Ce fichier n'est pas un inventaire."); }
   replaceWith(data);
 }
 $("#backup").onclick = backup;
 $("#restore").onclick = goBack;
+/* envoyer tout l'inventaire (photos comprises) à une autre personne : WhatsApp, e-mail… */
+$("#send").onclick = () => {
+  const name = "inventaire-marche-" + new Date().toISOString().slice(0, 10) + ".txt";
+  const file = new File([JSON.stringify({app: "inventaire-marche", date: Date.now(), items})], name, {type: "text/plain"});
+  const download = () => { const a = el("a", {href: URL.createObjectURL(file), download: name}); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare && navigator.canShare({files: [file]}))
+    navigator.share({files: [file]}).catch(e => { if (e.name !== "AbortError") download(); });
+  else download();
+};
 $("#fromfile").onclick = () => { $("#bak").value = ""; $("#bak").click(); };
 showLast();
 $("#bak").onchange = restore;

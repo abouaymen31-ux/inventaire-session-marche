@@ -46,6 +46,7 @@ dialog{border:0;border-radius:16px;padding:18px;width:min(340px,92vw)}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 dialog h2{margin:0 0 10px;font-size:19px}
 dialog .row{display:grid;gap:8px;margin-top:14px;grid-template-columns:1fr 1fr}
+dialog .choix{display:grid;gap:8px}dialog .choix button{padding:14px}
 dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 @media print{
   .tabs,.add,.tools,.acts,dialog{display:none!important}
@@ -79,7 +80,15 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   <div class="tot"><span>Inventaire : <b id="q-ok">0</b> pièces</span><b id="v-ok">0,00 €</b></div>
   <div class="tot r"><span>Refusé : <span id="q-no">0</span> pièces</span><span id="v-no">0,00 €</span></div>
 </div></div>
+<input type="file" id="cam" accept="image/*" capture="environment" hidden>
 <input type="file" id="file" accept="image/*" hidden>
+
+<dialog id="src">
+  <form method="dialog">
+    <h2>Ajouter une photo</h2>
+    <div class="choix"><button value="cam">📷 Prendre une photo</button><button value="file">🖼️ Choisir dans l'album</button><button value="">Annuler</button></div>
+  </form>
+</dialog>
 
 <dialog id="dlg">
   <form method="dialog">
@@ -117,7 +126,9 @@ const remove = it => { items = items.filter(x => x !== it); write(s => s.delete(
 function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 
 let photoTarget = null;
-function pickPhoto(it) { photoTarget = it; $("#file").value = ""; $("#file").click(); }
+function pickPhoto(it) { photoTarget = it; $("#src").returnValue = ""; $("#src").showModal(); }
+/* le clic sur le bouton ouvre directement l'appareil photo ou l'album (geste exigé par le téléphone) */
+for (const b of document.querySelectorAll("#src button[value]")) if (b.value) b.addEventListener("click", () => { const f = $("#" + b.value); f.value = ""; f.click(); });
 function shrink(file) {
   return new Promise((ok, ko) => {
     const url = URL.createObjectURL(file), img = new Image();
@@ -131,8 +142,8 @@ function shrink(file) {
     img.src = url;
   });
 }
-$("#file").onchange = async () => {
-  const f = $("#file").files[0]; if (!f) return;
+$("#cam").onchange = $("#file").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
   let data; try { data = await shrink(f); } catch (e) { return alert("Photo illisible."); }
   const it = photoTarget || create();
   it.photo = data; save(it); render();

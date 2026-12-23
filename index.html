@@ -20,6 +20,12 @@ button{border:1px solid var(--line);background:var(--card);border-radius:10px;pa
 .tabs{position:sticky;top:0;z-index:2;background:var(--bg);padding:8px 0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .tabs button[aria-selected=true]{background:var(--ok);border-color:var(--ok);color:#fff}
 .tabs button.no[aria-selected=true]{background:var(--no);border-color:var(--no)}
+.tabs input{grid-column:1/-1}
+main.w{padding-right:36px}
+.item{scroll-margin-top:125px}
+.abc{position:fixed;right:max(2px,calc(50% - 360px));top:130px;bottom:calc(100px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
+.abc span{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--ok);cursor:pointer}
+.abc span.off{color:#b9b3a6}
 .add{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px}
 .add button{padding:14px}
 .item{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
@@ -49,7 +55,8 @@ dialog .row{display:grid;gap:8px;margin-top:14px;grid-template-columns:1fr 1fr}
 dialog .choix{display:grid;gap:8px}dialog .choix button{padding:14px}
 dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 @media print{
-  .tabs,.add,.tools,.acts,dialog{display:none!important}
+  .tabs,.add,.tools,.acts,.abc,dialog{display:none!important}
+  main.w{padding-right:14px}
   body{background:#fff;padding:0;font-size:12px}
   .item{break-inside:avoid;padding:6px}
   .photo{width:56px;height:56px}
@@ -64,6 +71,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   <div class="tabs" role="tablist">
     <button role="tab" id="t-ok">Inventaire</button>
     <button role="tab" id="t-no" class="no">Refusé</button>
+    <input type="search" id="q" placeholder="🔍 Rechercher un article" aria-label="Rechercher un article" autocomplete="off" enterkeyhint="search">
   </div>
   <div class="add" id="add">
     <button id="add-photo">📷 Photo</button>
@@ -76,6 +84,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
     <button id="reset">Tout effacer</button>
   </div>
 </main>
+<nav class="abc" id="abc" aria-label="Aller à la lettre"></nav>
 <div class="dock"><div class="w">
   <div class="tot"><span>Inventaire : <b id="q-ok">0</b> pièces</span><b id="v-ok">0,00 €</b></div>
   <div class="tot r"><span>Refusé : <span id="q-no">0</span> pièces</span><span id="v-no">0,00 €</span></div>
@@ -145,6 +154,7 @@ function shrink(file) {
 $("#cam").onchange = $("#file").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   let data; try { data = await shrink(f); } catch (e) { return alert("Photo illisible."); }
+  if (!photoTarget) $("#q").value = "";
   const it = photoTarget || create();
   it.photo = data; save(it); render();
 };
@@ -189,6 +199,17 @@ function refuse(it) {
   d.showModal();
 }
 
+/* ordre alphabétique ; les articles pas encore nommés restent en haut, pour les remplir */
+const norm = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const byName = (a, b) => (!norm(a.name) !== !norm(b.name)) ? (norm(a.name) ? 1 : -1)
+  : a.name.trim().localeCompare(b.name.trim(), "fr", {sensitivity: "base", numeric: true}) || b.at - a.at;
+const letter = it => { const c = norm(it.name).charAt(0).toUpperCase(); return !c ? "" : c >= "A" && c <= "Z" ? c : "#"; };
+const ABC = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+let shown = [];
+function goTo(l) {
+  const i = l === "#" ? shown.findIndex(x => letter(x) === "#") : shown.findIndex(x => letter(x) >= "A" && letter(x) <= "Z" && letter(x) >= l);
+  if (i >= 0) $("#list").children[i].scrollIntoView({block: "start"});
+}
 function totals() {
   for (const [k, ref] of [["ok", false], ["no", true]]) {
     const l = items.filter(i => i.refused === ref);
@@ -197,12 +218,16 @@ function totals() {
   }
 }
 function render() {
-  const list = items.filter(i => i.refused === (tab === "no"));
+  const words = norm($("#q").value).split(/\s+/).filter(Boolean);
+  const list = shown = items.filter(i => i.refused === (tab === "no") && words.every(w => norm(i.name).includes(w))).sort(byName);
+  const have = new Set(list.map(letter));
+  for (const s of $("#abc").children) s.classList.toggle("off", !have.has(s.textContent));
+  $("#abc").hidden = !list.length;
   $("#t-ok").textContent = "Inventaire (" + items.filter(i => !i.refused).length + ")";
   $("#t-no").textContent = "Refusé (" + items.filter(i => i.refused).length + ")";
   $("#t-ok").ariaSelected = tab === "ok"; $("#t-no").ariaSelected = tab === "no";
   $("#add").hidden = tab !== "ok";
-  $("#list").replaceChildren(...(list.length ? list.map(card) : [el("p", {className: "empty", textContent: tab === "ok" ? "Aucun article. Prenez une photo ou ajoutez un article." : "Rien de refusé."})]));
+  $("#list").replaceChildren(...(list.length ? list.map(card) : [el("p", {className: "empty", textContent: words.length ? "Aucun article ne correspond." : tab === "ok" ? "Aucun article. Prenez une photo ou ajoutez un article." : "Rien de refusé."})]));
   totals();
 }
 
@@ -211,7 +236,7 @@ function exportCsv() {
   const num = c => (c / 100).toFixed(2).replace(".", ",");
   const lines = [["Statut", "Motif", "Article", "Quantité", "Prix unité (€)", "Total (€)"]];
   for (const ref of [false, true]) {
-    const l = items.filter(i => i.refused === ref);
+    const l = items.filter(i => i.refused === ref).sort(byName);
     for (const i of l) lines.push([ref ? "Refusé" : "Accepté", i.motif, i.name, int(i.qty), num(cents(i.price)), num(int(i.qty) * cents(i.price))]);
     lines.push([ref ? "TOTAL REFUSÉ" : "TOTAL ACCEPTÉ", "", "", l.reduce((s, i) => s + int(i.qty), 0), "", num(l.reduce((s, i) => s + int(i.qty) * cents(i.price), 0))]);
   }
@@ -221,8 +246,18 @@ function exportCsv() {
 
 $("#t-ok").onclick = () => { tab = "ok"; render(); };
 $("#t-no").onclick = () => { tab = "no"; render(); };
+$("#q").oninput = () => { render(); scrollTo(0, 0); };
+$("#abc").append(...ABC.map(l => el("span", {textContent: l})));
+/* toucher une lettre, ou glisser le doigt le long de la règle */
+const slide = e => { const t = document.elementFromPoint(e.clientX, e.clientY); if (t && t.parentNode === $("#abc")) goTo(t.textContent); };
+$("#abc").onpointerdown = e => { $("#abc").setPointerCapture(e.pointerId); slide(e); };
+$("#abc").onpointermove = e => { if ($("#abc").hasPointerCapture(e.pointerId)) slide(e); };
+/* on reclasse seulement quand la saisie est finie, pour que la fiche ne bouge pas sous le doigt */
+let sortLater;
+$("#list").addEventListener("focusin", () => clearTimeout(sortLater));
+$("#list").addEventListener("focusout", () => { clearTimeout(sortLater); sortLater = setTimeout(() => { if (!$("#list").contains(document.activeElement) && !$("dialog[open]")) render(); }, 400); });
 $("#add-photo").onclick = () => pickPhoto(null);
-$("#add-empty").onclick = () => { create(); render(); };
+$("#add-empty").onclick = () => { $("#q").value = ""; create(); render(); scrollTo(0, 0); };
 $("#csv").onclick = exportCsv;
 $("#print").onclick = () => print();
 $("#reset").onclick = () => { if (confirm("Effacer TOUT l'inventaire et les refusés ? Impossible à annuler.")) { items = []; write(s => s.clear()); render(); } };

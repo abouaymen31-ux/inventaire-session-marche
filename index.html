@@ -22,11 +22,11 @@ button{border:1px solid var(--line);background:var(--card);border-radius:10px;pa
 .tabs button.no[aria-selected=true]{background:var(--no);border-color:var(--no)}
 .find{grid-column:1/-1;display:flex;gap:8px}
 .find input{flex:1}.find button{flex:none;font-size:14px;white-space:nowrap}
-.cat{margin:16px 0 8px;font-size:17px;display:flex;justify-content:space-between;gap:10px;scroll-margin-top:calc(262px + env(safe-area-inset-top,0px))}
+.cat{margin:16px 0 8px;font-size:17px;display:flex;justify-content:space-between;gap:10px;scroll-margin-top:calc(225px + env(safe-area-inset-top,0px))}
 .cat span{font-weight:400;font-size:14px;color:var(--muted)}
 main.w{padding-right:36px}
-.item{scroll-margin-top:calc(262px + env(safe-area-inset-top,0px))}
-.abc{position:fixed;right:max(2px,calc(50% - 360px));top:calc(262px + env(safe-area-inset-top,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
+.item{scroll-margin-top:calc(225px + env(safe-area-inset-top,0px))}
+.abc{position:fixed;right:max(2px,calc(50% - 360px));top:calc(225px + env(safe-area-inset-top,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
 .abc span{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--ok);cursor:pointer}
 .abc span.off{color:#b9b3a6}
 .add{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px}
@@ -50,10 +50,8 @@ label{font-size:12px;color:var(--muted);display:block}
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}
 .dock{grid-column:1/-1;background:#111;color:#fff;border-radius:12px;padding:8px 14px}
 .tot{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums;font-size:13px}
-.tot span>b{display:block;font-size:24px;line-height:1.2}
+.tot>span>b{display:block;font-size:24px;line-height:1.2}
 .tot>span:last-child{text-align:right}
-.tot.r{display:block;color:#f0a595;margin-top:2px}
-.tot.r span{text-align:left}
 dialog{border:0;border-radius:16px;padding:18px;width:min(340px,92vw)}
 dialog::backdrop{background:rgba(0,0,0,.45)}
 dialog h2{margin:0 0 10px;font-size:19px}
@@ -67,7 +65,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   .item{break-inside:avoid;padding:6px}
   .photo{width:56px;height:56px}
   input,select{border:0;padding:0}
-  .tabs{position:static}.dock{background:#fff;color:#000;border:1px solid #000}.tot.r{color:#000}
+  .tabs{position:static}.dock{background:#fff;color:#000;border:1px solid #000}
 }
 .etat{font-size:12px;margin-top:4px;opacity:.85}
 .appel{background:var(--card);border:2px solid var(--ok);border-radius:14px;padding:14px;margin:8px 0 14px}
@@ -75,11 +73,10 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 .appel input{margin-bottom:8px}
 .tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
 .tabs>button{padding:8px 2px;font-size:13px;white-space:nowrap}
-.dock{padding:6px 12px;font-size:13px}.tot span>b{font-size:20px}.dock .tot.r,.dock .tot.f{font-size:13px}.dock .etat{font-size:11px}
+.dock{padding:6px 12px;font-size:13px}.tot>span>b{font-size:24px}.dock .etat{font-size:11px}
 .find input,.find button{padding-top:7px;padding-bottom:7px}
 .add #finir{grid-column:1/-1;border-color:var(--ok);color:var(--ok)}
-.tot.f{display:block;color:#9fd8c6;margin-top:2px}
-.tot.f b{font-size:15px}
+.acts{flex-wrap:wrap}.acts button{padding:10px 12px;white-space:nowrap}
 .acts .yes{color:var(--ok);border-color:var(--ok)}
 </style>
 </head>
@@ -88,9 +85,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   <h1>Inventaire session marché</h1>
   <div class="tabs" role="tablist">
     <div class="dock">
-      <div class="tot"><span>Total objets<b id="q-ok">0</b></span><span>Total des prix<b id="v-ok">0,00 €</b></span></div>
-      <div class="tot f">✅ Fait : <span id="q-done">0</span> objets · <span id="v-done">0,00 €</span><br><b>Fait + en cours : <span id="v-all">0,00 €</span></b></div>
-      <div class="tot r">Refusé : <span id="q-no">0</span> objets · <span id="v-no">0,00 €</span></div>
+      <div class="tot"><span><span id="l-q">Objets en cours</span><b id="q-tot">0</b></span><span><span id="l-v">Total en cours</span><b id="v-tot">0,00 €</b></span></div>
       <div class="etat" id="etat" role="status">Connexion…</div>
     </div>
     <button role="tab" id="t-ok">Inventaire</button>
@@ -267,7 +262,7 @@ function card(it) {
   box.dataset.id = it.id;
   if (it.refused) box.append(el("div", {className: "why", textContent: it.motif}));
   box.append(el("div", {className: "acts"},
-    statut(it) !== "ok" ? el("button", {textContent: "↩ Remettre à l'inventaire", onclick() { classer(it, ""); render(); }})
+    statut(it) !== "ok" ? el("button", {textContent: "↩ En cours", onclick() { classer(it, ""); render(); }})
                : el("button", {textContent: "✅ Fait", className: "yes", onclick() { classer(it, FAIT); render(); }}),
     ...(it.refused ? [] : [el("button", {textContent: "Refuser", className: "no", onclick: () => refuse(it)})]),
     el("button", {textContent: "Supprimer", className: "del", onclick() { if (confirm("Supprimer cet article pour toute l'équipe ?")) { remove(it); render(); } }})));
@@ -336,13 +331,13 @@ function goTo(l) {
   const i = l === "#" ? shown.findIndex(x => letter(x) === "#") : shown.findIndex(x => letter(x) >= "A" && letter(x) <= "Z" && letter(x) >= l);
   if (i >= 0) $("#list").children[i].scrollIntoView({block: "start"});
 }
+/* la case noire ne montre que l'onglet ouvert */
+const TITRES = {ok: ["Objets en cours", "Total en cours"], done: ["Objets faits", "Total fait"], no: ["Objets refusés", "Total refusé"]};
 function totals() {
-  for (const k of ["ok", "done", "no"]) {
-    $("#q-" + k).textContent = pieces(sous(k)).toLocaleString("fr-FR");
-    $("#v-" + k).textContent = eur(valeur(sous(k)));
-  }
-  $(".tot.r").hidden = !sous("no").length;
-  $("#v-all").textContent = eur(valeur(sous("ok")) + valeur(sous("done")));
+  const l = sous(tab);
+  $("#l-q").textContent = TITRES[tab][0]; $("#l-v").textContent = TITRES[tab][1];
+  $("#q-tot").textContent = pieces(l).toLocaleString("fr-FR");
+  $("#v-tot").textContent = eur(valeur(l));
 }
 function render() {
   const words = norm($("#q").value).split(/\s+/).filter(Boolean);

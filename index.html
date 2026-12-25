@@ -22,11 +22,11 @@ button{border:1px solid var(--line);background:var(--card);border-radius:10px;pa
 .tabs button.no[aria-selected=true]{background:var(--no);border-color:var(--no)}
 .find{grid-column:1/-1;display:flex;gap:8px}
 .find input{flex:1}.find button{flex:none;font-size:14px;white-space:nowrap}
-.cat{margin:16px 0 8px;font-size:17px;display:flex;justify-content:space-between;gap:10px;scroll-margin-top:calc(236px + env(safe-area-inset-top,0px))}
+.cat{margin:16px 0 8px;font-size:17px;display:flex;justify-content:space-between;gap:10px;scroll-margin-top:calc(262px + env(safe-area-inset-top,0px))}
 .cat span{font-weight:400;font-size:14px;color:var(--muted)}
 main.w{padding-right:36px}
-.item{scroll-margin-top:calc(236px + env(safe-area-inset-top,0px))}
-.abc{position:fixed;right:max(2px,calc(50% - 360px));top:calc(232px + env(safe-area-inset-top,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
+.item{scroll-margin-top:calc(262px + env(safe-area-inset-top,0px))}
+.abc{position:fixed;right:max(2px,calc(50% - 360px));top:calc(262px + env(safe-area-inset-top,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));width:30px;display:flex;flex-direction:column;z-index:1;touch-action:none;user-select:none;-webkit-user-select:none}
 .abc span{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--ok);cursor:pointer}
 .abc span.off{color:#b9b3a6}
 .add{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px}
@@ -73,6 +73,14 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 .appel{background:var(--card);border:2px solid var(--ok);border-radius:14px;padding:14px;margin:8px 0 14px}
 .appel p{margin:0 0 10px}.appel button{width:100%;background:var(--ok);border-color:var(--ok);color:#fff}
 .appel input{margin-bottom:8px}
+.tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.tabs>button{padding:8px 2px;font-size:13px;white-space:nowrap}
+.dock{padding:6px 12px;font-size:13px}.tot span>b{font-size:20px}.dock .tot.r,.dock .tot.f{font-size:13px}.dock .etat{font-size:11px}
+.find input,.find button{padding-top:7px;padding-bottom:7px}
+.add #finir{grid-column:1/-1;border-color:var(--ok);color:var(--ok)}
+.tot.f{display:block;color:#9fd8c6;margin-top:2px}
+.tot.f b{font-size:15px}
+.acts .yes{color:var(--ok);border-color:var(--ok)}
 </style>
 </head>
 <body>
@@ -81,10 +89,12 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   <div class="tabs" role="tablist">
     <div class="dock">
       <div class="tot"><span>Total objets<b id="q-ok">0</b></span><span>Total des prix<b id="v-ok">0,00 €</b></span></div>
+      <div class="tot f">✅ Fait : <span id="q-done">0</span> objets · <span id="v-done">0,00 €</span><br><b>Fait + en cours : <span id="v-all">0,00 €</span></b></div>
       <div class="tot r">Refusé : <span id="q-no">0</span> objets · <span id="v-no">0,00 €</span></div>
       <div class="etat" id="etat" role="status">Connexion…</div>
     </div>
     <button role="tab" id="t-ok">Inventaire</button>
+    <button role="tab" id="t-done">Fait</button>
     <button role="tab" id="t-no" class="no">Refusé</button>
     <div class="find"><input type="search" id="q" placeholder="🔍 Rechercher" aria-label="Rechercher un article par nom" autocomplete="off" enterkeyhint="search"><button type="button" id="mode"></button></div>
   </div>
@@ -100,6 +110,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
   <div class="add" id="add">
     <button id="add-photo">📷 Photo</button>
     <button id="add-empty">+ Article</button>
+    <button id="finir" hidden>✅ Cartons terminés : tout mettre dans Fait</button>
   </div>
   <div id="list"></div>
   <div class="tools">
@@ -194,6 +205,21 @@ const opsRetrait = it => [["del", "articles", it.id], ["del", "photos", it.id]];
 const majChamps = (it, ...keys) => { partir(it.id); ecrire([["maj", "articles", it.id, Object.fromEntries(keys.map(k => [k, it[k]]))]]); };
 const remove = it => { const a = attente.get(it.id); if (a) { clearTimeout(a.t); attente.delete(it.id); } items = items.filter(x => x !== it); ecrire(opsRetrait(it)); };
 
+const FAIT = "Fait";
+const statut = it => it.refused ? "no" : it.motif === FAIT ? "done" : "ok";
+const sous = k => items.filter(i => statut(i) === k);
+const pieces = l => l.reduce((s, i) => s + int(i.qty), 0);
+const valeur = l => l.reduce((s, i) => s + int(i.qty) * cents(i.price), 0);
+function classer(it, motif) { it.motif = motif; it.refused = false; majChamps(it, "refused", "motif"); }
+function finir() {
+  const l = sous("ok"); if (!l.length) return;
+  const sansPrix = l.filter(i => !cents(i.price) || !int(i.qty)).length;
+  if (!confirm(`Mettre ${l.length} articles (${pieces(l)} objets, ${eur(valeur(l))}) dans « Fait » ?` + (sansPrix ? `\n\n⚠️ ${sansPrix} article(s) sans prix ou sans quantité.` : ""))) return;
+  l.forEach(it => { partir(it.id); it.motif = FAIT; });
+  ecrire(l.map(it => ["maj", "articles", it.id, {motif: FAIT}]));
+  render(); scrollTo(0, 0);
+}
+
 function el(tag, props, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
 
 let photoTarget = null;
@@ -241,8 +267,9 @@ function card(it) {
   box.dataset.id = it.id;
   if (it.refused) box.append(el("div", {className: "why", textContent: it.motif}));
   box.append(el("div", {className: "acts"},
-    it.refused ? el("button", {textContent: "↩ Remettre à l'inventaire", onclick() { it.refused = false; it.motif = ""; majChamps(it, "refused", "motif"); render(); }})
-               : el("button", {textContent: "Refuser", className: "no", onclick: () => refuse(it)}),
+    statut(it) !== "ok" ? el("button", {textContent: "↩ Remettre à l'inventaire", onclick() { classer(it, ""); render(); }})
+               : el("button", {textContent: "✅ Fait", className: "yes", onclick() { classer(it, FAIT); render(); }}),
+    ...(it.refused ? [] : [el("button", {textContent: "Refuser", className: "no", onclick: () => refuse(it)})]),
     el("button", {textContent: "Supprimer", className: "del", onclick() { if (confirm("Supprimer cet article pour toute l'équipe ?")) { remove(it); render(); } }})));
   return box;
 }
@@ -310,24 +337,28 @@ function goTo(l) {
   if (i >= 0) $("#list").children[i].scrollIntoView({block: "start"});
 }
 function totals() {
-  for (const [k, ref] of [["ok", false], ["no", true]]) {
-    const l = items.filter(i => i.refused === ref);
-    $("#q-" + k).textContent = l.reduce((s, i) => s + int(i.qty), 0).toLocaleString("fr-FR");
-    $("#v-" + k).textContent = eur(l.reduce((s, i) => s + int(i.qty) * cents(i.price), 0));
+  for (const k of ["ok", "done", "no"]) {
+    $("#q-" + k).textContent = pieces(sous(k)).toLocaleString("fr-FR");
+    $("#v-" + k).textContent = eur(valeur(sous(k)));
   }
+  $(".tot.r").hidden = !sous("no").length;
+  $("#v-all").textContent = eur(valeur(sous("ok")) + valeur(sous("done")));
 }
 function render() {
   const words = norm($("#q").value).split(/\s+/).filter(Boolean);
-  const list = shown = items.filter(i => i.refused === (tab === "no") && words.every(w => norm(i.name).includes(w))).sort(byCategory ? byCat : byName);
+  const list = shown = sous(tab).filter(i => words.every(w => norm(i.name).includes(w))).sort(byCategory ? byCat : byName);
   $("#mode").textContent = byCategory ? "🔤 A-Z" : "🗂️ Catégories";
   const have = new Set(list.map(letter));
   for (const s of $("#abc").children) s.classList.toggle("off", !have.has(s.textContent));
   $("#abc").hidden = !list.length || byCategory;
-  $("#t-ok").textContent = "Inventaire (" + items.filter(i => !i.refused).length + ")";
-  $("#t-no").textContent = "Refusé (" + items.filter(i => i.refused).length + ")";
+  $("#t-ok").textContent = "En cours (" + sous("ok").length + ")";
+  $("#t-done").textContent = "Fait (" + sous("done").length + ")";
+  $("#t-no").textContent = "Refusé (" + sous("no").length + ")";
+  $("#t-done").ariaSelected = tab === "done";
+  $("#finir").hidden = !sous("ok").length;
   $("#t-ok").ariaSelected = tab === "ok"; $("#t-no").ariaSelected = tab === "no";
   $("#add").hidden = tab !== "ok" || !base;
-  $("#list").replaceChildren(...(list.length ? cards(list) : [el("p", {className: "empty", textContent: words.length ? "Aucun article ne correspond." : tab === "ok" ? "Aucun article. Prenez une photo ou ajoutez un article." : "Rien de refusé."})]));
+  $("#list").replaceChildren(...(list.length ? cards(list) : [el("p", {className: "empty", textContent: words.length ? "Aucun article ne correspond." : tab === "ok" ? "Aucun article. Prenez une photo ou ajoutez un article." : tab === "done" ? "Aucun carton terminé." : "Rien de refusé."})]));
   totals();
 }
 
@@ -335,11 +366,13 @@ function exportCsv() {
   const cell = v => { v = String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[";\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   const num = c => (c / 100).toFixed(2).replace(".", ",");
   const lines = [["Statut", "Motif", "Catégorie", "Article", "Quantité", "Prix unité (€)", "Total (€)"]];
-  for (const ref of [false, true]) {
-    const l = items.filter(i => i.refused === ref).sort(byCategory ? byCat : byName);
-    for (const i of l) lines.push([ref ? "Refusé" : "Accepté", i.motif, category(i), i.name, int(i.qty), num(cents(i.price)), num(int(i.qty) * cents(i.price))]);
-    lines.push([ref ? "TOTAL REFUSÉ" : "TOTAL ACCEPTÉ", "", "", "", l.reduce((s, i) => s + int(i.qty), 0), "", num(l.reduce((s, i) => s + int(i.qty) * cents(i.price), 0))]);
+  for (const [k, nom, total] of [["ok", "En cours", "TOTAL EN COURS"], ["done", "Fait", "TOTAL FAIT"], ["no", "Refusé", "TOTAL REFUSÉ"]]) {
+    const l = sous(k).sort(byCategory ? byCat : byName);
+    for (const i of l) lines.push([nom, i.refused ? i.motif : "", category(i), i.name, int(i.qty), num(cents(i.price)), num(int(i.qty) * cents(i.price))]);
+    lines.push([total, "", "", "", pieces(l), "", num(valeur(l))]);
   }
+  const acc = [...sous("ok"), ...sous("done")];
+  lines.push(["TOTAL FAIT + EN COURS", "", "", "", pieces(acc), "", num(valeur(acc))]);
   const a = el("a", {href: URL.createObjectURL(new Blob(["﻿" + lines.map(l => l.map(cell).join(";")).join("\r\n")], {type: "text/csv;charset=utf-8"})), download: "inventaire-session-marche-" + new Date().toISOString().slice(0, 10) + ".csv"});
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -409,6 +442,8 @@ $("#fromfile").onclick = () => { $("#bak").value = ""; $("#bak").click(); };
 showLast();
 $("#bak").onchange = restore;
 $("#t-ok").onclick = () => { tab = "ok"; render(); };
+$("#t-done").onclick = () => { tab = "done"; render(); };
+$("#finir").onclick = finir;
 $("#t-no").onclick = () => { tab = "no"; render(); };
 $("#mode").onclick = () => { byCategory = !byCategory; try { localStorage.setItem("classement", byCategory ? "cat" : "az"); } catch (e) {} render(); scrollTo(0, 0); };
 $("#q").oninput = () => { render(); scrollTo(0, 0); };
@@ -425,7 +460,7 @@ $("#add-photo").onclick = () => pickPhoto(null);
 $("#add-empty").onclick = () => { $("#q").value = ""; create(); render(); scrollTo(0, 0); };
 $("#csv").onclick = exportCsv;
 $("#print").onclick = () => print();
-$("#reset").onclick = () => { if (confirm("Effacer TOUT l'inventaire et les refusés, pour TOUTE l'équipe ? Impossible à annuler.")) { const tous = items; items = []; ecrire(tous.flatMap(opsRetrait)); render(); } };
+$("#reset").onclick = () => { if (confirm("Effacer TOUT (en cours, fait et refusés), pour TOUTE l'équipe ? Impossible à annuler.")) { const tous = items; items = []; ecrire(tous.flatMap(opsRetrait)); render(); } };
 
 /* articles saisis avant l'inventaire commun, restés dans ce téléphone : on les lit sans jamais les effacer */
 const anciens = () => new Promise(ok => {

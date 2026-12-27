@@ -21,7 +21,7 @@ button{border:1px solid var(--line);background:var(--card);border-radius:10px;pa
 .tabs button[aria-selected=true]{background:var(--ok);border-color:var(--ok);color:#fff}
 .tabs button.no[aria-selected=true]{background:var(--no);border-color:var(--no)}
 .find{grid-column:1/-1;display:flex;gap:8px}
-.find input{flex:1}.find button{flex:none;font-size:14px;white-space:nowrap}
+.find input{flex:1}.find select{flex:none;width:auto;font-weight:600}
 .cat{margin:16px 0 8px;font-size:17px;display:flex;justify-content:space-between;gap:10px;scroll-margin-top:calc(225px + env(safe-area-inset-top,0px))}
 .cat span{font-weight:400;font-size:14px;color:var(--muted)}
 main.w{padding-right:36px}
@@ -74,7 +74,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
 .tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
 .tabs>button{padding:8px 2px;font-size:13px;white-space:nowrap}
 .dock{padding:6px 12px;font-size:13px}.tot>span>b{font-size:24px}.dock .etat{font-size:11px}
-.find input,.find button{padding-top:7px;padding-bottom:7px}
+.find input,.find select{padding-top:7px;padding-bottom:7px}
 .add #finir{grid-column:1/-1;border-color:var(--ok);color:var(--ok)}
 .acts{flex-wrap:wrap}.acts button{padding:10px 12px;white-space:nowrap}
 .acts .yes{color:var(--ok);border-color:var(--ok)}
@@ -91,7 +91,7 @@ dialog .danger{background:var(--no);border-color:var(--no);color:#fff}
     <button role="tab" id="t-ok">Inventaire</button>
     <button role="tab" id="t-done">Fait</button>
     <button role="tab" id="t-no" class="no">Refusé</button>
-    <div class="find"><input type="search" id="q" placeholder="🔍 Rechercher" aria-label="Rechercher un article par nom" autocomplete="off" enterkeyhint="search"><button type="button" id="mode"></button></div>
+    <div class="find"><input type="search" id="q" placeholder="🔍 Rechercher" aria-label="Rechercher un article par nom" autocomplete="off" enterkeyhint="search"><select id="tri" aria-label="Trier"><option value="az">🔤 A → Z</option><option value="recent">🕒 Plus récents</option><option value="cat">🗂️ Catégories</option><option value="qd">Quantité ↓</option><option value="qa">Quantité ↑</option></select></div>
   </div>
   <div class="appel" id="acces" hidden>
     <p><b>Ouvre l'inventaire de l'équipe</b><br>Touche le lien qu'on t'a envoyé, ou colle-le ici.</p>
@@ -312,10 +312,15 @@ const CATS = [
 const category = it => !norm(it.name) ? "À nommer" : (CATS.find(c => c[1].test(norm(it.name))) || ["Autres"])[0];
 const RANK = ["À nommer", ...CATS.map(c => c[0]).sort((a, b) => a.localeCompare(b, "fr")), "Autres"];
 const byCat = (a, b) => RANK.indexOf(category(a)) - RANK.indexOf(category(b)) || byName(a, b);
-let byCategory = false;
-try { byCategory = localStorage.getItem("classement") === "cat"; } catch (e) {}
+/* l'ordre choisi reste dans chaque téléphone ; « récent » = date d'ajout de l'article */
+const byRecent = (a, b) => b.at - a.at || byName(a, b);
+const byQty = sens => (a, b) => (norm(a.name) ? 1 : 0) - (norm(b.name) ? 1 : 0) || sens * (int(a.qty) - int(b.qty)) || byName(a, b);
+const TRIS = {az: byName, recent: byRecent, cat: byCat, qd: byQty(-1), qa: byQty(1)};
+let tri = "az";
+try { const c = localStorage.getItem("classement"); if (Object.hasOwn(TRIS, c)) tri = c; } catch (e) {}
+$("#tri").value = tri;
 function cards(list) {
-  if (!byCategory) return list.map(card);
+  if (tri !== "cat") return list.map(card);
   const out = [];
   list.forEach((it, i) => {
     const c = category(it);
@@ -341,11 +346,10 @@ function totals() {
 }
 function render() {
   const words = norm($("#q").value).split(/\s+/).filter(Boolean);
-  const list = shown = sous(tab).filter(i => words.every(w => norm(i.name).includes(w))).sort(byCategory ? byCat : byName);
-  $("#mode").textContent = byCategory ? "🔤 A-Z" : "🗂️ Catégories";
+  const list = shown = sous(tab).filter(i => words.every(w => norm(i.name).includes(w))).sort(TRIS[tri]);
   const have = new Set(list.map(letter));
   for (const s of $("#abc").children) s.classList.toggle("off", !have.has(s.textContent));
-  $("#abc").hidden = !list.length || byCategory;
+  $("#abc").hidden = !list.length || tri !== "az";
   $("#t-ok").textContent = "En cours (" + sous("ok").length + ")";
   $("#t-done").textContent = "Fait (" + sous("done").length + ")";
   $("#t-no").textContent = "Refusé (" + sous("no").length + ")";
@@ -362,7 +366,7 @@ function exportCsv() {
   const num = c => (c / 100).toFixed(2).replace(".", ",");
   const lines = [["Statut", "Motif", "Catégorie", "Article", "Quantité", "Prix unité (€)", "Total (€)"]];
   for (const [k, nom, total] of [["ok", "En cours", "TOTAL EN COURS"], ["done", "Fait", "TOTAL FAIT"], ["no", "Refusé", "TOTAL REFUSÉ"]]) {
-    const l = sous(k).sort(byCategory ? byCat : byName);
+    const l = sous(k).sort(TRIS[tri]);
     for (const i of l) lines.push([nom, i.refused ? i.motif : "", category(i), i.name, int(i.qty), num(cents(i.price)), num(int(i.qty) * cents(i.price))]);
     lines.push([total, "", "", "", pieces(l), "", num(valeur(l))]);
   }
@@ -440,7 +444,7 @@ $("#t-ok").onclick = () => { tab = "ok"; render(); };
 $("#t-done").onclick = () => { tab = "done"; render(); };
 $("#finir").onclick = finir;
 $("#t-no").onclick = () => { tab = "no"; render(); };
-$("#mode").onclick = () => { byCategory = !byCategory; try { localStorage.setItem("classement", byCategory ? "cat" : "az"); } catch (e) {} render(); scrollTo(0, 0); };
+$("#tri").onchange = e => { tri = e.target.value; try { localStorage.setItem("classement", tri); } catch (e) {} render(); scrollTo(0, 0); };
 $("#q").oninput = () => { render(); scrollTo(0, 0); };
 $("#abc").append(...ABC.map(l => el("span", {textContent: l})));
 /* toucher une lettre, ou glisser le doigt le long de la règle */
@@ -504,7 +508,7 @@ function suivreArticles(snap) {
     }
     const d = c.doc.data(), a = attente.get(id);
     if (!it) { items.push({id, ...d, ...(photos.has(id) ? {photo: photos.get(id)} : {})}); refaire = true; continue; }
-    for (const k of CHAMPS) if (!(a && k in a.champs) && it[k] !== d[k]) { it[k] = d[k]; if (k === "name" || k === "refused" || k === "motif") refaire = true; }
+    for (const k of CHAMPS) if (!(a && k in a.champs) && it[k] !== d[k]) { it[k] = d[k]; if (k === "name" || k === "refused" || k === "motif" || (k === "qty" && (tri === "qd" || tri === "qa"))) refaire = true; }
     const b = carte(id); if (b) b.suivre();
   }
   if (refaire) redessiner();

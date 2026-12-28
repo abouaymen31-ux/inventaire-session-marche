@@ -402,7 +402,7 @@ async function backup() {
 }
 /* un article venu d'un fichier ou d'un ancien téléphone, remis au format attendu par la base */
 const propre = i => ({id: String(i.id).replace(/[^\w-]/g, "_").slice(0, 60), at: Number(i.at) || Date.now(), name: String(i.name || "").slice(0, 300), price: String(i.price ?? "").slice(0, 30), qty: String(i.qty ?? "").slice(0, 30),
-  refused: !!i.refused, motif: String(i.motif || "").slice(0, 100), ...(typeof i.photo === "string" && /^data:image\/[\w+.-]+;base64,/.test(i.photo) && i.photo.length < 1e6 ? {photo: i.photo} : {})});
+  refused: !!i.refused, motif: i.done && !i.refused ? FAIT : String(i.motif || "").slice(0, 100), ...(typeof i.photo === "string" && /^data:image\/[\w+.-]+;base64,/.test(i.photo) && i.photo.length < 1e6 ? {photo: i.photo} : {})});
 function replaceWith(data) {
   if (!base) return;
   if (!confirm(`Remplacer, pour toute l'équipe, l'inventaire actuel (${items.length} articles) par la sauvegarde du ${when(data.date)} (${data.items.length} articles) ?`)) return;
@@ -473,19 +473,27 @@ const anciens = () => new Promise(ok => {
   };
 });
 let locaux = [], enLigne = false;
-const dejaRepris = () => { try { return !!localStorage.getItem("repris"); } catch (e) { return false; } };
+/* « repris » : numéros des articles déjà mis en commun (« 1 » : ancienne version, qui ne les notait pas).
+   Un article saisi depuis dans l'ancienne page est donc proposé, sans jamais reproposer les autres. */
+const lireRepris = () => { try { return JSON.parse(localStorage.getItem("repris")) || []; } catch (e) { return []; } };
+function aReprendre() {
+  const r = lireRepris(), la = new Set(items.map(i => i.id));
+  const dernier = r === 1 ? items.reduce((m, i) => Math.max(m, i.at), 0) : 0, vus = new Set(r === 1 ? [] : r);
+  return locaux.map(i => propre(i)).filter(i => !la.has(i.id) && !vus.has(i.id) && i.at > dernier);
+}
 function proposer() {
-  const possible = enLigne && locaux.length > 0 && !dejaRepris();
+  const reste = enLigne ? aReprendre() : [], possible = reste.length > 0;
   $("#reprise").hidden = !(possible && !items.length); $("#reprendre2").hidden = !(possible && items.length);
-  $("#reprise-txt").textContent = `L'inventaire commun est vide. Ce téléphone contient ${locaux.length} articles : les mettre en commun ?`;
+  $("#reprise-txt").textContent = `L'inventaire commun est vide. Ce téléphone contient ${reste.length} articles : les mettre en commun ?`;
+  $("#reprendre2").textContent = `📲 Ajouter les articles gardés dans ce téléphone (${reste.length})`;
 }
 async function reprendre() {
-  const la = new Set(items.map(i => i.id)), neufs = locaux.map(propre).filter(i => !la.has(i.id));
+  const neufs = aReprendre();
   if (items.length && !confirm(`Ajouter ${neufs.length} articles de ce téléphone à l'inventaire de toute l'équipe ?`)) return;
   items = [...items, ...neufs].sort((a, b) => b.at - a.at); render();
   $("#reprise").hidden = $("#reprendre2").hidden = true;
   warned = false; await ecrire(neufs.flatMap(opsAjout));
-  if (!warned) { try { localStorage.setItem("repris", "1"); } catch (e) {} }
+  if (!warned) { try { localStorage.setItem("repris", JSON.stringify(locaux.map(i => propre(i).id))); } catch (e) {} }
   proposer();
 }
 $("#reprendre").onclick = $("#reprendre2").onclick = reprendre;
